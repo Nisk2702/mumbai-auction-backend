@@ -12,13 +12,6 @@ import java.util.UUID;
 @Repository
 public interface AuctionRepository extends JpaRepository<AuctionEntity, UUID> {
 
-    /**
-     * Server-side paginated dashboard query used by GET /api/v1/auctions.
-     * Returns auctions visible to a given account (account-scoped records
-     * OR globally-visible records where account_id IS NULL), optionally
-     * filtered by Mumbai submarket, price range, locality substring, and
-     * lifecycle status. All filter params are nullable — pass null to skip.
-     */
     @Query("""
             SELECT a FROM AuctionEntity a
             WHERE (a.accountId = :accountId OR a.accountId IS NULL)
@@ -39,27 +32,19 @@ public interface AuctionRepository extends JpaRepository<AuctionEntity, UUID> {
             Pageable pageable
     );
 
-    /**
-     * Count of auctions currently upcoming or live, for the header metrics grid.
-     */
     @Query("""
             SELECT COUNT(a) FROM AuctionEntity a
             WHERE (a.accountId = :accountId OR a.accountId IS NULL)
-              AND a.auctionStatus IN (com.mumbaiauction.saas.auction.AuctionEntity.AuctionStatus.UPCOMING,
-                                       com.mumbaiauction.saas.auction.AuctionEntity.AuctionStatus.LIVE)
+              AND (a.auctionStatus = com.mumbaiauction.AuctionEntity.AuctionStatus.UPCOMING
+                OR a.auctionStatus = com.mumbaiauction.AuctionEntity.AuctionStatus.LIVE)
             """)
     long countActiveAuctions(@Param("accountId") UUID accountId);
 
-    /**
-     * Average discount vs. market, read directly out of the ai_insights JSONB
-     * column using Postgres' `->>` text-extraction operator, demonstrating
-     * native JSONB querying without needing extra columns.
-     */
     @Query(value = """
             SELECT AVG(CAST(ai_insights ->> 'valuationGapPct' AS numeric))
             FROM mumbai_auctions
             WHERE (account_id = :accountId OR account_id IS NULL)
-              AND ai_insights ? 'valuationGapPct'
+              AND jsonb_typeof(ai_insights -> 'valuationGapPct') IS NOT NULL
             """, nativeQuery = true)
     Double averageValuationGapPct(@Param("accountId") UUID accountId);
 
@@ -67,7 +52,7 @@ public interface AuctionRepository extends JpaRepository<AuctionEntity, UUID> {
             SELECT AVG(CAST(ai_insights ->> 'riskIndex' AS numeric))
             FROM mumbai_auctions
             WHERE (account_id = :accountId OR account_id IS NULL)
-              AND ai_insights ? 'riskIndex'
+              AND jsonb_typeof(ai_insights -> 'riskIndex') IS NOT NULL
             """, nativeQuery = true)
     Double averageRiskIndex(@Param("accountId") UUID accountId);
 
