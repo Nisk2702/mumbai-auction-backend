@@ -57,14 +57,14 @@ public class AuctionController {
 
         AuctionEntity entity = new AuctionEntity();
         entity.setLocality(request.locality());
-        entity.setSubmarket(AuctionEntity.Submarket.valueOf(request.submarket()));
+        entity.setSubmarket(request.submarket() != null ? AuctionEntity.Submarket.valueOf(request.submarket()) : null);
         entity.setBankName(request.bankName());
         entity.setReservePrice(request.reservePrice());
-        entity.setCarpetArea(java.math.BigDecimal.valueOf(request.carpetArea()));
-        entity.setAuctionDate(OffsetDateTime.parse(request.auctionDate()));
+        entity.setCarpetArea(request.carpetArea() != null ? java.math.BigDecimal.valueOf(request.carpetArea()) : null);
+        entity.setAuctionDate(request.auctionDate() != null ? OffsetDateTime.parse(request.auctionDate()) : null);
         entity.setRawNoticeUrl(request.rawNoticeUrl());
-        entity.setPropertyType(AuctionEntity.PropertyType.valueOf(request.propertyType()));
-        entity.setReraRegistered(request.reraRegistered());
+        entity.setPropertyType(request.propertyType() != null ? AuctionEntity.PropertyType.valueOf(request.propertyType()) : null);
+        entity.setReraRegistered(Boolean.TRUE.equals(request.reraRegistered()));
         entity.setReraNumber(request.reraNumber());
         entity.setLegalEncumbrances(request.legalEncumbrances());
         entity.setAuctionStatus(AuctionEntity.AuctionStatus.UPCOMING);
@@ -150,15 +150,15 @@ public class AuctionController {
 
     /** Payload accepted from pipeline/main.py */
     public record AuctionIngestRequest(
-            @NotNull String locality,
-            @NotNull String submarket,
-            @NotNull String bankName,
-            @NotNull Long reservePrice,
-            @NotNull Double carpetArea,
-            @NotNull String auctionDate,
+            String locality,
+            String submarket,
+            String bankName,
+            Long reservePrice,
+            Double carpetArea,
+            String auctionDate,
             String rawNoticeUrl,
-            @NotNull String propertyType,
-            boolean reraRegistered,
+            String propertyType,
+            Boolean reraRegistered,
             String reraNumber,
             String legalEncumbrances,
             AiInsightsPayload aiInsights
