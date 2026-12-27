@@ -45,6 +45,15 @@ public class IngestionRun {
     @Column(name = "worker_version")
     private String workerVersion;
 
+    @Column(name = "auction_date_fill_rate", precision = 5, scale = 3)
+    private java.math.BigDecimal auctionDateFillRate;
+
+    @Column(name = "notice_url_fill_rate", precision = 5, scale = 3)
+    private java.math.BigDecimal noticeUrlFillRate;
+
+    @Column(name = "rera_extract_rate", precision = 5, scale = 3)
+    private java.math.BigDecimal reraExtractRate;
+
     // ---- Getters & Setters ------------------------------------------------
 
     public UUID getId() { return id; }
@@ -78,4 +87,13 @@ public class IngestionRun {
 
     public String getWorkerVersion() { return workerVersion; }
     public void setWorkerVersion(String workerVersion) { this.workerVersion = workerVersion; }
+
+    public java.math.BigDecimal getAuctionDateFillRate() { return auctionDateFillRate; }
+    public void setAuctionDateFillRate(java.math.BigDecimal v) { this.auctionDateFillRate = v; }
+
+    public java.math.BigDecimal getNoticeUrlFillRate() { return noticeUrlFillRate; }
+    public void setNoticeUrlFillRate(java.math.BigDecimal v) { this.noticeUrlFillRate = v; }
+
+    public java.math.BigDecimal getReraExtractRate() { return reraExtractRate; }
+    public void setReraExtractRate(java.math.BigDecimal v) { this.reraExtractRate = v; }
 }

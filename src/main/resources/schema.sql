@@ -18,8 +18,13 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 DO $$ BEGIN
-  CREATE TYPE ingestion_status AS ENUM ('SUCCESS', 'PARTIAL', 'FAILED');
-EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+  CREATE TYPE ingestion_status AS ENUM ('SUCCESS', 'PARTIAL', 'PARTIAL_ABORTED', 'FAILED');
+EXCEPTION WHEN duplicate_object THEN
+  -- Add PARTIAL_ABORTED if upgrading existing enum
+  BEGIN
+    ALTER TYPE ingestion_status ADD VALUE IF NOT EXISTS 'PARTIAL_ABORTED';
+  EXCEPTION WHEN others THEN NULL; END;
+END $$;
 
 DO $$ BEGIN
   CREATE TYPE data_source AS ENUM ('IBAPI', 'BAANKNET');
@@ -122,21 +127,47 @@ CREATE TRIGGER trg_auctions_updated_at
 -- corrupt data.
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS ingestion_runs (
-    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    source              data_source         NOT NULL,
-    started_at          TIMESTAMPTZ         NOT NULL DEFAULT NOW(),
-    completed_at        TIMESTAMPTZ,
-    status              ingestion_status,
-    records_found       INTEGER             NOT NULL DEFAULT 0,
-    records_inserted    INTEGER             NOT NULL DEFAULT 0,
-    records_updated     INTEGER             NOT NULL DEFAULT 0,
-    records_skipped     INTEGER             NOT NULL DEFAULT 0,
-    error_message       TEXT,
-    worker_version      TEXT                         -- git SHA or deploy tag
+    id                       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source                   data_source         NOT NULL,
+    started_at               TIMESTAMPTZ         NOT NULL DEFAULT NOW(),
+    completed_at             TIMESTAMPTZ,
+    status                   ingestion_status,
+    records_found            INTEGER             NOT NULL DEFAULT 0,
+    records_inserted         INTEGER             NOT NULL DEFAULT 0,
+    records_updated          INTEGER             NOT NULL DEFAULT 0,
+    records_skipped          INTEGER             NOT NULL DEFAULT 0,
+    error_message            TEXT,
+    worker_version           TEXT,
+    -- Field-level fill rates (populated by the worker on close)
+    auction_date_fill_rate   NUMERIC(5,3),   -- fraction 0.0–1.0
+    notice_url_fill_rate     NUMERIC(5,3),
+    rera_extract_rate        NUMERIC(5,3)
 );
 
 CREATE INDEX IF NOT EXISTS idx_ingestion_runs_source_started
     ON ingestion_runs (source, started_at DESC);
+
+-- ---------------------------------------------------------------------------
+-- TABLE 4: failed_enrichments (DLQ)
+-- Listings where Gemini timed out or produced invalid JSON.
+-- The next run can retry these without re-scraping BaankNet.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS failed_enrichments (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    source              data_source     NOT NULL,
+    source_property_id  TEXT            NOT NULL,
+    raw_text            TEXT,
+    error_message       TEXT,
+    retry_count         SMALLINT        NOT NULL DEFAULT 0,
+    last_attempted_at   TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
+    resolved_at         TIMESTAMPTZ,    -- set when successfully enriched on retry
+
+    CONSTRAINT uq_failed_enrichments UNIQUE (source, source_property_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_failed_enrichments_unresolved
+    ON failed_enrichments (source, resolved_at)
+    WHERE resolved_at IS NULL;
 
 -- ---------------------------------------------------------------------------
 -- TABLE 3: auction_source_records

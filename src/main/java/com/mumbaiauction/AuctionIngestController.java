@@ -77,10 +77,16 @@ public class AuctionIngestController {
             // Hash changed → update the canonical auction row
             var auction = rec.getAuction();
             if (auction != null) {
+                String embedBefore = embedKey(auction);
                 applyFields(auction, req);
                 auction.setLastSeenAt(OffsetDateTime.now());
                 auction.setConsecutiveMisses((short) 0);
                 auctionRepo.save(auction);
+                // The RAG vector is built from these fields; a stale vector
+                // would match on the old locality/submarket/price.
+                if (!embedBefore.equals(embedKey(auction))) {
+                    auctionRepo.clearEmbedding(auction.getId());
+                }
             }
             rec.setContentHash(contentHash);
             rec.setLastSeenAt(OffsetDateTime.now());
@@ -149,16 +155,71 @@ public class AuctionIngestController {
             run.setRecordsSkipped(toInt(body.get("recordsSkipped")));
             run.setErrorMessage((String) body.get("errorMessage"));
 
-            // Mark consecutive misses for listings not seen in this run
+            // Persist field-level fill rates when provided
+            @SuppressWarnings("unchecked")
+            var fillRates = (java.util.Map<String, Object>) body.get("fillRates");
+            if (fillRates != null) {
+                Object adfr = fillRates.get("auctionDateFillRate");
+                Object nufr = fillRates.get("noticeUrlFillRate");
+                Object rer  = fillRates.get("reraExtractRate");
+                if (adfr instanceof Number n) run.setAuctionDateFillRate(BigDecimal.valueOf(n.doubleValue()));
+                if (nufr instanceof Number n) run.setNoticeUrlFillRate(BigDecimal.valueOf(n.doubleValue()));
+                if (rer  instanceof Number n) run.setReraExtractRate(BigDecimal.valueOf(n.doubleValue()));
+            }
+
+            // Only trigger stale-listing sweep when run was fully successful
+            // (PARTIAL_ABORTED means the circuit breaker fired — skip sweep)
             @SuppressWarnings("unchecked")
             List<String> seenIds = (List<String>) body.get("seenPropertyIds");
-            if (seenIds != null && !seenIds.isEmpty() && "SUCCESS".equals(run.getStatus())) {
+            String status = run.getStatus();
+            boolean sweepAllowed = seenIds != null && !seenIds.isEmpty()
+                    && "SUCCESS".equals(status);
+            if (sweepAllowed) {
+                // seenIds covers every listing scanned, including unchanged ones
+                // the worker no longer POSTs, so reset their counters first.
+                auctionRepo.markSeen(run.getSource(), seenIds);
                 auctionRepo.markConsecutiveMisses(run.getSource(), seenIds);
             }
 
             runRepo.save(run);
             return ResponseEntity.ok(Map.of("runId", runId, "status", run.getStatus()));
         }).orElse(ResponseEntity.notFound().build());
+    }
+
+    // -------------------------------------------------------------------------
+    // GET /api/v1/internal/source-records/hashes?source=BAANKNET
+    // Stored content hashes, so the worker can skip unchanged listings.
+    // -------------------------------------------------------------------------
+    @GetMapping("/internal/source-records/hashes")
+    public ResponseEntity<?> knownHashes(
+            @RequestHeader(value = "X-Internal-Secret", required = false) String secret,
+            @RequestParam(defaultValue = "BAANKNET") String source) {
+
+        if (secret == null || !secret.equals(internalSecret))
+            return ResponseEntity.status(403).build();
+
+        return ResponseEntity.ok(sourceRecordRepo.findContentHashesBySource(source));
+    }
+
+    // -------------------------------------------------------------------------
+    // GET /api/v1/internal/ingestion-runs/last-healthy
+    // Returns recordsFound from the most recent SUCCESS run for a source.
+    // Used by the worker circuit breaker.
+    // -------------------------------------------------------------------------
+    @GetMapping("/internal/ingestion-runs/last-healthy")
+    public ResponseEntity<?> lastHealthyRun(
+            @RequestHeader(value = "X-Internal-Secret", required = false) String secret,
+            @RequestParam(defaultValue = "BAANKNET") String source) {
+
+        if (secret == null || !secret.equals(internalSecret))
+            return ResponseEntity.status(403).build();
+
+        return runRepo.findLastSuccessfulRun(source)
+                .map(run -> ResponseEntity.ok(Map.of(
+                        "source",       run.getSource(),
+                        "recordsFound", run.getRecordsFound(),
+                        "startedAt",    run.getStartedAt().toString())))
+                .orElse(ResponseEntity.ok(Map.of("source", source, "recordsFound", 0)));
     }
 
     // -------------------------------------------------------------------------
@@ -225,6 +286,20 @@ public class AuctionIngestController {
             Object summary = insights.get("summary");
             if (summary instanceof String s) a.setAiSummary(s);
         }
+    }
+
+    /** The fields rag.py embeds (EMBED_FIELDS). Keep the two lists in sync. */
+    private static String embedKey(Auction a) {
+        return String.join("|",
+                String.valueOf(a.getPropertyType()),
+                String.valueOf(a.getPropertySubType()),
+                // Case-insensitive: title-casing "bandra east" must not cost a re-embed.
+                a.getLocality() == null ? "null" : a.getLocality().trim().toLowerCase(),
+                String.valueOf(a.getSubmarket()),
+                String.valueOf(a.getBankName()),
+                String.valueOf(a.getReservePrice()),
+                a.getAreaSqft() == null ? "null" : a.getAreaSqft().stripTrailingZeros().toPlainString(),
+                String.valueOf(a.getPossessionType()));
     }
 
     private String deriveListingStatus(Auction a) {

@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -71,4 +72,50 @@ public interface AuctionRepository extends JpaRepository<Auction, UUID> {
             @Param("source")   String source,
             @Param("seenIds")  java.util.Collection<String> seenIds
     );
+
+    /**
+     * Marks listings as seen in this run: resets the miss counter and revives
+     * NOT_SEEN rows. Needed because unchanged listings are no longer POSTed,
+     * so the per-row 204 path that used to reset the counter never runs.
+     */
+    @Modifying
+    @Query(value = """
+            UPDATE auctions
+            SET consecutive_misses = 0,
+                last_seen_at = NOW(),
+                listing_status = CASE WHEN listing_status = 'NOT_SEEN'
+                                      THEN 'UNKNOWN' ELSE listing_status END
+            WHERE source = :source
+              AND source_property_id IN (:seenIds)
+            """,
+            nativeQuery = true)
+    int markSeen(
+            @Param("source")   String source,
+            @Param("seenIds")  java.util.Collection<String> seenIds
+    );
+
+    /**
+     * Semantic search through the match_auctions() SQL function (pgvector).
+     * Returns auction ids, nearest first. The explicit casts stop Postgres
+     * failing to resolve the function when a filter is NULL.
+     */
+    @Query(value = """
+            SELECT CAST(m.id AS text)
+            FROM match_auctions(CAST(:vec AS vector),
+                                CAST(:maxPrice AS bigint),
+                                CAST(:area AS text),
+                                CAST(:k AS integer)) m
+            """,
+            nativeQuery = true)
+    List<String> semanticSearchIds(
+            @Param("vec")      String vectorLiteral,
+            @Param("maxPrice") Long maxPrice,
+            @Param("area")     String submarket,
+            @Param("k")        int limit
+    );
+
+    /** Drops the RAG vector so rag.py re-embeds the row with its new text. */
+    @Modifying
+    @Query(value = "UPDATE auctions SET embedding = NULL WHERE id = :id", nativeQuery = true)
+    int clearEmbedding(@Param("id") UUID id);
 }
