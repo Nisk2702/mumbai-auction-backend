@@ -63,8 +63,16 @@ public class AuctionSearchController {
 
         // Embeddings compare numbers badly, so a price phrase becomes a hard filter.
         Long parsedMax = parseMaxPrice(q);
-        Long effectiveMax = maxPrice == null ? parsedMax
-                : parsedMax == null ? maxPrice : Math.min(maxPrice, parsedMax);
+        // Plain ifs on purpose: a ternary mixing Long with Math.min's primitive
+        // long unboxes a null parsedMax and throws NullPointerException.
+        Long effectiveMax;
+        if (maxPrice == null) {
+            effectiveMax = parsedMax;
+        } else if (parsedMax == null) {
+            effectiveMax = maxPrice;
+        } else {
+            effectiveMax = Math.min(maxPrice, parsedMax);
+        }
         String area = (submarket == null || submarket.isBlank() || "ALL".equals(submarket)) ? null : submarket;
 
         float[] vec;
